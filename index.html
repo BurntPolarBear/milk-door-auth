@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-w2CIJQ/SRpjgdORSqH4JKzIQh+GISFmbcHS8VYnVqd4='; style-src 'sha256-SBctuJDLAw2wbibFwHEe/iKxvJi4CJ6l8qq7ebGpcx0='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="auth-page-version" content="1">
+<title>Milk Door sign-in</title>
+<style>
+body{font:18px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#222;background:#fffdf8}
+main{max-width:34rem;margin:0 auto}
+h1{font-size:1.4rem}
+a.go,button{display:inline-block;font:inherit;padding:12px 18px;margin:6px 6px 6px 0;border-radius:10px;border:1px solid #888;background:#fff;color:#222;text-decoration:none}
+code{display:block;word-break:break-all;background:#eee;padding:10px;border-radius:8px;margin:10px 0;font-size:.8rem}
+[hidden]{display:none}
+.ver{font-size:.75rem;color:#777}
+</style>
+</head>
+<body>
+<main>
+<h1>Milk Door sign-in</h1>
+<p id="msg">One moment…</p>
+<div id="link" hidden>
+<a id="go" class="go" href="#">Open my Milk Door</a>
+<button id="copy" type="button">Copy link</button>
+<code id="text"></code>
+<p>If nothing happens, your phone is probably away from your home Wi-Fi. Join your home Wi-Fi, then open this link in the same browser.</p>
+</div>
+<noscript><p>This page needs JavaScript to hand you back to your Milk Door.</p></noscript>
+<p id="ver" class="ver">Page version 1</p>
+</main>
+<script>
+/* Holds no secrets and makes no network calls. It reads what Google sent back in the address, and passes it on
+   to a private home address (like 192.168.1.20:8081) found inside the state. Anything else is refused. */
+(function () {
+  'use strict';
+  function privateV4(host) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!m) return false;
+    var o = [];
+    for (var i = 1; i <= 4; i++) {
+      if (m[i].length > 1 && m[i].charAt(0) === '0') return false;
+      var n = Number(m[i]);
+      if (n > 255) return false;
+      o.push(n);
+    }
+    return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
+  }
+  function addressOf(state) {
+    var dot = state.indexOf('.');
+    if (dot < 1 || state.indexOf('.', dot + 1) !== -1) return null;
+    var b64 = state.slice(dot + 1);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(b64)) return null;
+    var text;
+    try {
+      text = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+    } catch (e) {
+      return null;
+    }
+    var m = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(text);
+    if (!m || !privateV4(m[1])) return null;
+    if (m[2].charAt(0) === '0' || Number(m[2]) > 65535) return null;
+    return text;
+  }
+  /* What to do with the address Google sent us to. Returns {kind:'forward', url} or {kind:'error', text}. */
+  function decide(search) {
+    var q = new URLSearchParams(search);
+    var state = q.get('state') || '';
+    var code = q.get('code') || '';
+    var err = q.get('error') || '';
+    if (!/^[A-Za-z0-9_.-]{1,512}$/.test(state)) return { kind: 'error', text: 'This sign-in link is not valid. Start again from your phone’s Milk Door pages.' };
+    var addr = addressOf(state);
+    if (!addr) return { kind: 'error', text: 'This sign-in link does not point to a home address, so it was not followed. Start again from your phone’s Milk Door pages.' };
+    if (err) {
+      if (!/^[a-z_]{1,40}$/.test(err)) err = 'error';
+      return { kind: 'forward', url: 'http://' + addr + '/oauth/google#error=' + err + '&state=' + state };
+    }
+    if (!/^[A-Za-z0-9._~\/-]{1,2048}$/.test(code)) return { kind: 'error', text: 'Google did not send a usable sign-in code. Start again from your phone’s Milk Door pages.' };
+    return { kind: 'forward', url: 'http://' + addr + '/oauth/google#code=' + encodeURIComponent(code) + '&state=' + encodeURIComponent(state) };
+  }
+  /* True the first time this sign-in (its state value) reaches the page in this tab; false on a reload of the same one.
+     A new sign-in has a new state, so it forwards on its own even in the same tab. */
+  function firstTry(storage, state) {
+    try {
+      var seen = storage.getItem('md-forwarded') === state;
+      storage.setItem('md-forwarded', state);
+      return !seen;
+    } catch (e) {
+      return true;
+    }
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { decide: decide, addressOf: addressOf, firstTry: firstTry };
+    return;
+  }
+  var msg = document.getElementById('msg');
+  var result = decide(location.search);
+  var stateNow = new URLSearchParams(location.search).get('state') || '';
+  try { history.replaceState(null, '', location.pathname); } catch (e) { /* not important */ }
+  if (result.kind === 'error') {
+    msg.textContent = result.text;
+    return;
+  }
+  var go = document.getElementById('go');
+  go.href = result.url;
+  document.getElementById('text').textContent = result.url;
+  document.getElementById('link').hidden = false;
+  msg.textContent = 'Taking you back to your Milk Door…';
+  document.getElementById('copy').addEventListener('click', function () {
+    var done = function () { msg.textContent = 'Copied. Open it on your home Wi-Fi.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(result.url).then(done, function () { msg.textContent = 'Could not copy. Press and hold the link above to copy it.'; });
+    else msg.textContent = 'Could not copy. Press and hold the link above to copy it.';
+  });
+  var first = true;
+  try { first = firstTry(sessionStorage, stateNow); } catch (e) { /* ignore */ }
+  if (first) setTimeout(function () { location.assign(result.url); }, 400);
+  else msg.textContent = 'Could not reach your Milk Door. Join your home Wi-Fi and open the link, or copy it.';
+})();
+</script>
+</body>
+</html>
